@@ -24,15 +24,15 @@ L'application fonctionne comme un pipeline séquentiel transformant un scénario
 └─────────┬─────────┘                             │
           │ Prompt visuel                         │
           ▼                                       ▼
-┌─────────────────────────────────────────────────────────────┐
-│                       ComfyUI Client                        │
-│                     (internal/comfyui)                      │
-│  1. POST /upload/image (si fiche personnage présente)       │
-│  2. Sélection workflow (standard vs character_workflow)     │
-│  3. Injection prompt (nœud 6), seed (nœud 3), image (nœud 20)│
-│  4. Connexion WS (/ws) + POST /prompt                       │
-│  5. Attente fin (node: null) -> GET /history -> GET /view   │
-└──────────────────────────────┬──────────────────────────────┘
+┌───────────────────────────────────────────────────────────────┐
+│                       ComfyUI Client                          │
+│                     (internal/comfyui)                        │
+│  1. POST /upload/image (si fiche personnage présente)         │
+│  2. Sélection workflow (standard vs character_workflow)       │
+│  3. Injection prompt (nœud 6), seed (nœud 3), image (nœud 20) │
+│  4. Connexion WS (/ws) + POST /prompt                         │
+│  5. Attente fin (node: null) -> GET /history -> GET /view     │
+└──────────────────────────────┬────────────────────────────────┘
                                │
                                ▼
                  [Images PNG : scene_001.png...]
