@@ -1,0 +1,42 @@
+# ==========================================
+# Go (Binaires, tests, dépendances)
+# ==========================================
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+vendor/
+
+# Binaire compilé du projet
+/fountain-to-storyboard
+/bin/
+/dist/
+
+# ==========================================
+# GoLand / JetBrains IDEs
+# ==========================================
+.idea/
+*.iws
+*.iml
+*.ipr
+
+# ==========================================
+# Projet : Fountain to Storyboard
+# ==========================================
+# Ignorer les images générées dans output/, mais garder le dossier sur Git
+output/*
+!output/.gitkeep
+
+# Ignorer d'éventuels scripts personnels ou fichiers de config locaux
+.env
+*.local.json
+
+# ==========================================
+# Système d'exploitation (macOS / Windows / Linux)
+# ==========================================
+.DS_Store
+Thumbs.db
+*~
