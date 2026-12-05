@@ -2,8 +2,10 @@ package fountain
 
 import (
 	"bufio"
+	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -14,9 +16,11 @@ var (
 	characterRegex = regexp.MustCompile(`^(@.*|[A-ZÀ-Ÿ0-9\s\(\)\.\-']+)$`)
 	// Détecte les métadonnées en début de fichier (ex: Title: Mon Film)
 	metadataRegex = regexp.MustCompile(`^([A-Za-z\s]+):\s*(.+)$`)
+	// Détecte les transitions en majuscules (ex: CUT TO:, FADE TO:, COUPER VERS :, FONDU VERS:)
+	transitionRegex = regexp.MustCompile(`^[A-ZÀ-Ÿ\s]+(TO|VERS)\s*:$`)
 )
 
-// ParseFile lit un fichier .fountain et retourne un Script structuré par scènes.
+// ParseFile ouvre un fichier .fountain et le passe à Parse.
 func ParseFile(filePath string) (*Script, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
@@ -24,6 +28,11 @@ func ParseFile(filePath string) (*Script, error) {
 	}
 	defer file.Close()
 
+	return Parse(file)
+}
+
+// Parse lit un flux io.Reader au format .fountain et retourne un Script structuré par scènes.
+func Parse(r io.Reader) (*Script, error) {
 	script := &Script{
 		Metadata: make(map[string]string),
 		Scenes:   []Scene{},
@@ -35,7 +44,7 @@ func ParseFile(filePath string) (*Script, error) {
 	inTitlePage := true
 	sceneCount := 0
 
-	scanner := bufio.NewScanner(file)
+	scanner := bufio.NewScanner(r)
 
 	for scanner.Scan() {
 		rawLine := scanner.Text()
@@ -91,7 +100,7 @@ func ParseFile(filePath string) (*Script, error) {
 		}
 
 		// 2. Détection d'un personnage
-		if prevLineEmpty && characterRegex.MatchString(line) && !strings.HasSuffix(line, "TO:") && !strings.HasPrefix(line, ">") {
+		if prevLineEmpty && characterRegex.MatchString(line) && !transitionRegex.MatchString(line) && !strings.HasPrefix(line, ">") {
 			charName := strings.TrimPrefix(line, "@")
 			// Nettoyer les extensions comme (V.O.), (O.S.), (CONT'D)
 			if idx := strings.Index(charName, "("); idx != -1 {
@@ -114,8 +123,8 @@ func ParseFile(filePath string) (*Script, error) {
 			continue
 		}
 
-		// 4. Ignorer les transitions (ex: COUPER VERS : ou > FADE OUT)
-		if (prevLineEmpty && strings.HasSuffix(line, "TO:")) || strings.HasPrefix(line, ">") {
+		// 4. Ignorer les transitions (ex: COUPER VERS :, CUT TO: ou > FADE OUT)
+		if (prevLineEmpty && transitionRegex.MatchString(line)) || strings.HasPrefix(line, ">") {
 			prevLineEmpty = false
 			continue
 		}
@@ -139,10 +148,8 @@ func ParseFile(filePath string) (*Script, error) {
 }
 
 func addUniqueCharacter(s *Scene, name string) {
-	for _, c := range s.Characters {
-		if c == name {
-			return
-		}
+	if slices.Contains(s.Characters, name) {
+		return
 	}
 	s.Characters = append(s.Characters, name)
 }
