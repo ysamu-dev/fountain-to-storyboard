@@ -14,9 +14,9 @@ import (
 // Config contient les paramètres pour la génération de prompts.
 type Config struct {
 	StylePrompt string // Ex: "storyboard sketch, cinematic lighting, 16:9"
-	UseLLM      bool   // Active l'amélioration/traduction via Ollama
-	OllamaURL   string // Ex: "http://localhost:11434"
-	OllamaModel string // Ex: "mistral" ou "llama3"
+	UseLLM      bool   // Active l'amélioration/traduction via un serveur LLM compatible OpenAI (llama-server)
+	LLMURL      string // Ex: "http://127.0.0.1:8080"
+	LLMModel    string // Ex: "local-model" (optionnel avec llama-server)
 }
 
 // Builder gère la transformation d'une scène en prompt visuel.
@@ -30,7 +30,7 @@ func NewBuilder(cfg Config) *Builder {
 	return &Builder{
 		cfg: cfg,
 		httpClient: &http.Client{
-			Timeout: 30 * time.Second,
+			Timeout: 60 * time.Second,
 		},
 	}
 }
@@ -38,9 +38,9 @@ func NewBuilder(cfg Config) *Builder {
 // Build génère le prompt final pour une scène donnée.
 func (b *Builder) Build(scene fountain.Scene) (string, error) {
 	if b.cfg.UseLLM {
-		llmPrompt, err := b.buildWithOllama(scene)
+		llmPrompt, err := b.buildWithLLM(scene)
 		if err != nil {
-			return "", fmt.Errorf("erreur Ollama : %w", err)
+			return "", fmt.Errorf("erreur serveur LLM : %w", err)
 		}
 		return b.appendStyle(llmPrompt), nil
 	}
@@ -96,20 +96,27 @@ func cleanHeading(heading string) string {
 	return strings.TrimSpace(replacer.Replace(h))
 }
 
-// --- Intégration Ollama (Optionnelle) ---
+// --- Intégration API Compatible OpenAI (llama-server / llama.cpp) ---
 
-type ollamaRequest struct {
-	Model  string `json:"model"`
-	Prompt string `json:"prompt"`
-	Stream bool   `json:"stream"`
+type chatMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
 }
 
-type ollamaResponse struct {
-	Response string `json:"response"`
+type chatCompletionRequest struct {
+	Model       string        `json:"model,omitempty"`
+	Messages    []chatMessage `json:"messages"`
+	Temperature float64       `json:"temperature"`
 }
 
-func (b *Builder) buildWithOllama(scene fountain.Scene) (string, error) {
-	url := strings.TrimRight(b.cfg.OllamaURL, "/") + "/api/generate"
+type chatCompletionResponse struct {
+	Choices []struct {
+		Message chatMessage `json:"message"`
+	} `json:"choices"`
+}
+
+func (b *Builder) buildWithLLM(scene fountain.Scene) (string, error) {
+	url := strings.TrimRight(b.cfg.LLMURL, "/") + "/v1/chat/completions"
 
 	systemInstruction := `You are a storyboard artist assistant. Convert the following screenplay scene into a concise, purely visual image generation prompt in English (max 60 words). Describe only what is visible: setting, lighting, characters, poses, camera framing. Do not include dialogue, sound effects, or introductory text.`
 
@@ -119,10 +126,13 @@ func (b *Builder) buildWithOllama(scene fountain.Scene) (string, error) {
 		strings.Join(scene.Actions, " "),
 	)
 
-	reqBody := ollamaRequest{
-		Model:  b.cfg.OllamaModel,
-		Prompt: fmt.Sprintf("%s\n\n%s", systemInstruction, sceneText),
-		Stream: false,
+	reqBody := chatCompletionRequest{
+		Model: b.cfg.LLMModel,
+		Messages: []chatMessage{
+			{Role: "system", Content: systemInstruction},
+			{Role: "user", Content: sceneText},
+		},
+		Temperature: 0.3,
 	}
 
 	jsonData, err := json.Marshal(reqBody)
@@ -137,13 +147,17 @@ func (b *Builder) buildWithOllama(scene fountain.Scene) (string, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("statut HTTP inattendu d'Ollama : %d", resp.StatusCode)
+		return "", fmt.Errorf("statut HTTP inattendu du serveur LLM : %d", resp.StatusCode)
 	}
 
-	var ollamaResp ollamaResponse
-	if err := json.NewDecoder(resp.Body).Decode(&ollamaResp); err != nil {
+	var chatResp chatCompletionResponse
+	if err := json.NewDecoder(resp.Body).Decode(&chatResp); err != nil {
 		return "", err
 	}
 
-	return strings.TrimSpace(ollamaResp.Response), nil
+	if len(chatResp.Choices) == 0 {
+		return "", fmt.Errorf("aucune réponse générée par le serveur LLM")
+	}
+
+	return strings.TrimSpace(chatResp.Choices[0].Message.Content), nil
 }

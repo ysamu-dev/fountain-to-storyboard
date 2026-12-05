@@ -7,3 +7,8 @@ comfyui:
 storyboard:
   output_dir: "output"
   style_prompt: "storyboard sketch, cinematic lighting, black and white ink drawing, 16:9"
+
+llm:
+  enabled: false
+  url: "http://127.0.0.1:8080" # Port par défaut de llama-server (llama.cpp)
+  model: "local-model"
