@@ -1,3 +1,5 @@
+[![Go CI](https://github.com/ysamu-dev/fountain-to-storyboard/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/ysamu-dev/fountain-to-storyboard/actions/workflows/ci-cd.yml)
+
 # 🎬 Fountain to Storyboard
 
 **Fountain to Storyboard** est un outil en ligne de commande (CLI) écrit en Go qui analyse automatiquement un scénario au format `.fountain`, le découpe en scènes, et génère les visuels correspondants via l'API de **ComfyUI** pour créer un storyboard.
