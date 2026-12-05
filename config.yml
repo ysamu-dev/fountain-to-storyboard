@@ -1,0 +1,9 @@
+comfyui:
+  url: "http://127.0.0.1:8188"
+  workflow: "assets/workflow_api.json"
+  prompt_node_id: "6"   # ID du nœud CLIPTextEncode (positif) dans ton workflow
+  sampler_node_id: "3"  # ID du nœud KSampler dans ton workflow
+
+storyboard:
+  output_dir: "output"
+  style_prompt: "storyboard sketch, cinematic lighting, black and white ink drawing, 16:9"
