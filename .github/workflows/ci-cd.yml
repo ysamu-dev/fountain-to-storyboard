@@ -1,0 +1,44 @@
+name: Go CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  build-and-test:
+    name: Build & Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Récupération du code (Checkout)
+        uses: actions/checkout@v4
+
+      - name: Installation de Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+
+      - name: Téléchargement et vérification des dépendances
+        run: |
+          go mod download
+          go mod verify
+
+      - name: Vérification du formatage (gofmt)
+        run: |
+          if [ -n "$(gofmt -s -l .)" ]; then
+            echo "Les fichiers suivants ne sont pas formatés correctement :"
+            gofmt -s -l .
+            exit 1
+          fi
+
+      - name: Analyse statique (go vet)
+        run: go vet ./...
+
+      - name: Exécution des tests unitaires
+        run: go test -race -v ./...
+
+      - name: Compilation du binaire
+        run: go build -v -o bin/fountain-to-storyboard ./main.go
