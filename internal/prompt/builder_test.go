@@ -68,14 +68,23 @@ func TestBuilder_BuildDirect(t *testing.T) {
 	}
 }
 
-func TestBuilder_BuildWithOllama(t *testing.T) {
-	// Simulation d'un serveur API Ollama local
+func TestBuilder_BuildWithLLM(t *testing.T) {
+	// Simulation d'un serveur llama-server (/v1/chat/completions)
 	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/generate" {
+		if r.URL.Path != "/v1/chat/completions" {
 			t.Errorf("Chemin URL inattendu : %s", r.URL.Path)
 		}
-		resp := ollamaResponse{
-			Response: "Wide shot of a rainy Parisian cafe interior, a wet man shaking his umbrella",
+		resp := chatCompletionResponse{
+			Choices: []struct {
+				Message chatMessage `json:"message"`
+			}{
+				{
+					Message: chatMessage{
+						Role:    "assistant",
+						Content: "Wide shot of a rainy Parisian cafe interior, a wet man shaking his umbrella",
+					},
+				},
+			},
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
@@ -85,8 +94,8 @@ func TestBuilder_BuildWithOllama(t *testing.T) {
 	builder := NewBuilder(Config{
 		StylePrompt: "storyboard ink style",
 		UseLLM:      true,
-		OllamaURL:   mockServer.URL,
-		OllamaModel: "mistral",
+		LLMURL:      mockServer.URL,
+		LLMModel:    "local-model",
 	})
 
 	scene := fountain.Scene{
@@ -98,7 +107,7 @@ func TestBuilder_BuildWithOllama(t *testing.T) {
 
 	got, err := builder.Build(scene)
 	if err != nil {
-		t.Fatalf("Build() avec Ollama erreur : %v", err)
+		t.Fatalf("Build() avec llama-server erreur : %v", err)
 	}
 
 	want := "Wide shot of a rainy Parisian cafe interior, a wet man shaking his umbrella, storyboard ink style"
