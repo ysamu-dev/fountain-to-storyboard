@@ -6,64 +6,73 @@ Ce document décrit l'architecture logicielle de **fountain-to-storyboard**, le 
 
 ## 1. Vue d'ensemble du pipeline
 
-L'application fonctionne comme un pipeline séquentiel transformant un fichier texte brut (`.fountain`) en une série d'images générées par IA :
+L'application fonctionne comme un pipeline séquentiel transformant un scénario texte brut (`.fountain`) et des références visuelles optionnelles en une série d'images générées par ComfyUI :
 
 ```text
-[Fichier .fountain]
-        │
-        ▼
-┌───────────────────┐
-│  Fountain Parser  │  (internal/fountain)
-└─────────┬─────────┘
-          │  []Scene (Heading, Actions, Characters)
-          ▼
-┌───────────────────┐
-│  Prompt Builder   │  (internal/prompt - optionnel : LLM local)
-└─────────┬─────────┘
-          │  Prompts visuels + métadonnées
-          ▼
-┌───────────────────┐
-│  ComfyUI Client   │  (internal/comfyui)
-└─────────┬─────────┘
-          │  HTTP POST (/prompt) + WebSocket (/ws)
-          ▼
-[Images PNG / Storyboard] ──► Dossier output/
+[Fichier .fountain]                  [Dossier assets/characters/]
+        │                                         │
+        ▼                                         ▼
+┌───────────────────┐                  ┌─────────────────────┐
+│  Fountain Parser  │                  │ Character Resolver  │
+│(internal/fountain)│                  │ (internal/comfyui)  │
+└─────────┬─────────┘                  └──────────┬──────────┘
+          │ Scene (Heading, Actions, Characters)  │ Chemin fiche (.png/.jpg)
+          ▼                                       │
+┌───────────────────┐                             │
+│  Prompt Builder   │◄──(Optionnel: llama-server) │
+│ (internal/prompt) │      /v1/chat/completions   │
+└─────────┬─────────┘                             │
+          │ Prompt visuel                         │
+          ▼                                       ▼
+┌─────────────────────────────────────────────────────────────┐
+│                       ComfyUI Client                        │
+│                     (internal/comfyui)                      │
+│  1. POST /upload/image (si fiche personnage présente)       │
+│  2. Sélection workflow (standard vs character_workflow)     │
+│  3. Injection prompt (nœud 6), seed (nœud 3), image (nœud 20)│
+│  4. Connexion WS (/ws) + POST /prompt                       │
+│  5. Attente fin (node: null) -> GET /history -> GET /view   │
+└──────────────────────────────┬──────────────────────────────┘
+                               │
+                               ▼
+                 [Images PNG : scene_001.png...]
+                       (Dossier output/)
 ```
 
 ---
 
-## 2. Découpage des modules (`internal/`)
+## 2. Découpage des modules
 
-L'architecture suit les conventions standard Go en isolant la logique métier dans le répertoire `internal/` :
+L'architecture suit les conventions standard Go en isolant la logique métier dans `internal/` :
 
-### `cmd/main.go` (Point d'entrée)
-* Parse les arguments de la ligne de commande (`flag` ou `cobra`).
-* Initialise les configurations (URL de ComfyUI, chemins des fichiers).
-* Orchestre l'appel successif aux différents packages.
+### `cmd/` (Interface CLI & Configuration)
+* **`root.go`** : Initialise **Cobra** et **Viper** (chargement de `config.yml` et mapping automatique des variables d'environnement `FTS_*`).
+* **`generate.go`** : Orchestre l'exécution scène par scène, gère le mode `--dry-run` et coordonne les packages internes.
 
 ### `internal/fountain` (Analyse syntaxique)
-* **`model.go`** : Définit les structures de données pivots (`Script`, `Scene`). Contrairement à un parser Fountain classique orienté mise en page, le modèle est orienté **contenu visuel** (regroupement par scène).
-* **`parser.go`** : Utilise une machine à états ligne par ligne (`bufio.Scanner`) et des expressions régulières pour extraire :
-  * Les en-têtes de scènes (`INT.`, `EXT.`).
+* **`model.go`** : Définit les structures pivots (`Script`, `Scene`). Le modèle est orienté **contenu visuel** (regroupement par scène plutôt que par élément typographique).
+* **`parser.go`** : Lit un `io.Reader` via une machine à états (`bufio.Scanner`) et des expressions régulières pour extraire :
+  * Les métadonnées de la *Title Page*.
+  * Les en-têtes de scènes (`INT.`, `EXT.`, `EST.`, `I/E` ou forcés avec `.`).
+  * Les personnages présents (avec nettoyage des extensions `(V.O.)`, `(CONT'D)` et dédoublonnage par scène).
   * Les blocs d'action (source principale pour la génération d'image).
-  * Les personnages présents dans la scène.
 
-### `internal/prompt` (Préparation des prompts - *À venir*)
-* Transforme les données brutes d'une `Scene` en un prompt compréhensible par les modèles de diffusion (Flux, SDXL).
-* **Mode Direct** : Concaténation structurée (`Heading` + `Actions` + mots-clés de style storyboard).
-* **Mode LLM (Optionnel)** : Appel à une API locale (ex: Ollama) pour traduire le script en anglais et synthétiser l'action en description visuelle pure.
+### `internal/prompt` (Construction des prompts)
+* **`builder.go`** : Transforme une `fountain.Scene` en prompt adapté aux modèles de diffusion (notamment **Anima Base v1**) :
+  * **Mode Direct** : Traduit les marqueurs de scène (`INT.` → `Interior,`), concatène les actions et ajoute le `style_prompt` configuré.
+  * **Mode LLM (`llama-server`)** : Interroge le endpoint standard `/v1/chat/completions` pour synthétiser et traduire en anglais uniquement les éléments visuels (cadrage, lumière, action) sans les dialogues.
 
-### `internal/comfyui` (Communication avec le moteur de rendu)
-* **`client.go`** : Gère le cycle de vie d'une génération d'image auprès de l'API ComfyUI :
-  1. **Chargement du template** : Lecture du fichier `workflow_api.json`.
-  2. **Injection dynamique** : Modification des nœuds cibles (texte du prompt positif, `seed` aléatoire ou fixe).
-  3. **Soumission (HTTP)** : Envoi d'un `POST` sur `/prompt` et récupération d'un `prompt_id`.
-  4. **Suivi temps réel (WebSocket)** : Écoute sur `/ws?clientId=...` jusqu'à réception de l'événement `executing` avec `node: null` (fin du traitement).
-  5. **Téléchargement (HTTP)** : Récupération de l'image finale via `/view` et sauvegarde dans `output/`.
+### `internal/comfyui` (Communication avec ComfyUI)
+* **`characters.go`** : Normalise les noms de personnages extraits du script (suppression des accents Unicode via `golang.org/x/text`, passage en minuscules, remplacement des espaces par `_`) pour retrouver automatiquement le fichier image correspondant dans `characters_dir`.
+* **`client.go`** : Gère le cycle complet d'une génération :
+  1. **Upload de référence** : Si une fiche personnage est trouvée, elle est envoyée via `POST /upload/image` (`multipart/form-data`).
+  2. **Bascule de workflow** : Utilise `character_workflow` (injectant le fichier dans le nœud `LoadImage`) si une fiche est présente, ou bascule sur `workflow` par défaut dans le cas contraire.
+  3. **Synchronisation temps réel** : Ouvre le WebSocket `/ws?clientId=...` *avant* de soumettre le JSON sur `/prompt` afin d'éviter toute condition de course (*race condition*) sur les événements d'exécution.
+  4. **Récupération** : Interroge `/history/{prompt_id}` dès réception de `node: null`, puis télécharge le rendu binaire via `/view`.
 
 ---
 
-## 3. Gestion de la concurrence et des erreurs
+## 3. Stratégie de tests et CI/CD
 
-* **Traitement séquentiel vs parallèle** : Bien que Go excelle dans la concurrence, l'envoi vers ComfyUI est géré via une file d'attente (ou séquentiellement) afin de ne pas saturer la VRAM du GPU hébergeant ComfyUI.
-* **Tolérance aux pannes** : Si une scène échoue lors de la génération, l'erreur est journalisée sans interrompre le traitement des scènes suivantes.
+* **Tests unitaires isolés** : Chaque package dispose de sa suite `*_test.go` utilisant `net/http/httptest` et `gorilla/websocket` pour simuler `llama-server` et ComfyUI en mémoire sans dépendance externe.
+* **Pipeline GitHub Actions (`.github/workflows/ci-cd.yml`)** : Exécuté sur les branches `main`, `master` et `dev` (avec détection de *race conditions* via `go test -race`).
