@@ -11,12 +11,6 @@ on:
       - 'LICENSE'
   pull_request:
     branches: [ main, master ]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'assets/**'
-      - '.gitignore'
-      - 'LICENSE'
 
 jobs:
   build-and-test:
